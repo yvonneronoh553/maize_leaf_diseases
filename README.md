@@ -46,3 +46,4 @@ venv\Scripts\activate
 
 pip install torch torchvision
 
+```
