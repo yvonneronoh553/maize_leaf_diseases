@@ -47,3 +47,12 @@ venv\Scripts\activate
 pip install torch torchvision
 
 ```
+
+## Inference
+
+Run prediction on an image:
+
+```bash
+python src/predict.py path_to_image.jpg
+
+ ```

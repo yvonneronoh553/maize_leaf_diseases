@@ -4,8 +4,7 @@ from torchvision import models
 
 def get_model(num_classes):
 
-    model = models.mobilenet_v2(pretrained=True)
-
+    model = models.mobilenet_v2(weights=None) 
     # Freeze feature extractor
     for param in model.parameters():
         param.requires_grad = False
