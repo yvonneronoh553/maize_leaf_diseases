@@ -56,3 +56,11 @@ Run prediction on an image:
 python src/predict.py path_to_image.jpg
 
  ```
+
+ ## Web App (Streamlit)
+
+Run the app locally:
+
+```bash
+streamlit run app.py
+```
