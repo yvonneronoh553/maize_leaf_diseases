@@ -1,73 +1,183 @@
 import streamlit as st
 import torch
-from torchvision import transforms
+import pandas as pd
 from PIL import Image
-import torch.nn.functional as F
-import sys
-import os
+import numpy as np
 
-# Add src to path
-sys.path.append(os.path.join(os.path.dirname(__file__), "src"))
+# ------------------ PAGE CONFIG ------------------ #
+st.set_page_config(
+    page_title="Maize Disease Detector & Forecaster",
+    layout="wide"
+)
 
-from model import get_model  # make sure this exists
+# ------------------ CUSTOM STYLING ------------------ #
+st.markdown("""
+<style>
+.stApp {
+    background-color: #f4f8f5;
+}
+h1, h2, h3 {
+    color: #1b5e20;
+}
+.block-container {
+    padding-top: 2rem;
+}
+.card {
+    background-color: white;
+    padding: 20px;
+    border-radius: 15px;
+    box-shadow: 0px 4px 12px rgba(0,0,0,0.08);
+    margin-bottom: 20px;
+}
+</style>
+""", unsafe_allow_html=True)
 
-# Constants
-MODEL_PATH = "best_model.pth"
-CLASS_NAMES = ["Healthy", "Leaf Blight", "Leaf Spot", "Rust"]
+# ------------------ HEADER ------------------ #
+st.title(" Maize Disease Detection & Early Warning System")
+st.markdown("Empowering farmers with AI-driven disease detection and outbreak forecasting.")
 
-# Load model
-@st.cache_resource
-def load_model():
-    model = get_model(num_classes=4)
-    model.load_state_dict(torch.load(MODEL_PATH, map_location="cpu"))
-    model.eval()
-    return model
+# ------------------ LAYOUT ------------------ #
+col1, col2 = st.columns([1, 1])
 
-model = load_model()
+# ------------------ IMAGE UPLOAD ------------------ #
+with col1:
+    st.subheader(" Upload Maize Leaf")
 
-# Image transform
-transform = transforms.Compose([
-    transforms.Resize((224, 224)),
-    transforms.ToTensor(),
-])
+    uploaded_file = st.file_uploader(
+        "Upload an image",
+        type=["jpg", "png", "jpeg"]
+    )
 
-# UI
-st.title(" Maize Leaf Disease Detection")
-st.write("Upload an image of a maize leaf to detect disease.")
+    if uploaded_file:
+        image = Image.open(uploaded_file)
+        st.image(image, caption="Uploaded Leaf", width=350)
 
-uploaded_file = st.file_uploader("Choose an image...", type=["jpg", "jpeg", "png"])
+# ------------------ MODEL LOADING ------------------ #
+from utils.predict_cnn import predict_image
+from utils.predict_lstm import predict_risk
 
-if uploaded_file is not None:
-    image = Image.open(uploaded_file).convert("RGB")
-    st.image(image, caption="Uploaded Image", use_column_width=True)
+# ------------------ RESULTS ------------------ #
+with col2:
+    if uploaded_file:
+        prediction, confidence = predict_image(image)
 
-    # Preprocess
-    img_tensor = transform(image).unsqueeze(0)
+        st.subheader(" Diagnosis")
 
-    # Predict
-    with torch.no_grad():
-        outputs = model(img_tensor)
-        probs = F.softmax(outputs, dim=1)
-        confidence, predicted = torch.max(probs, 1)
+        if prediction == "Healthy":
+            st.success("✅ Healthy Leaf")
+        elif prediction == "Leaf Blight":
+            st.error(" Leaf Blight Detected")
+        elif prediction == "Rust":
+            st.warning(" Rust Disease Detected")
+        else:
+            st.info(" Leaf Spot Detected")
 
-    label = CLASS_NAMES[predicted.item()]
-    conf = confidence.item() * 100
+        st.progress(confidence)
+        st.write(f"Confidence: {confidence*100:.2f}%")
 
-    st.success(f" Prediction: {label}")
-    st.progress(int(conf))
-    st.info(f" Confidence: {conf:.2f}%")
+# ------------------ FORECAST SECTION ------------------ #
+st.markdown("---")
+st.subheader("📈 Disease Outbreak Forecast (Next 7 Days)")
 
-from predict_lstm import predict_risk
+if uploaded_file:
+    
+    from utils.predict_lstm import predict_risk
+    from src.lstm_model import LSTMModel  #  model is located in src/lstm_model.py
 
-st.subheader(" Disease Outbreak Forecast")
+    lstm_model = LSTMModel(input_size=4, hidden_size=64, num_layers=2)
 
-risk = predict_risk()
+    lstm_model.load_state_dict(torch.load("models/lstm_model.pth", map_location="cpu"))
 
-st.write(f"Future Risk Level: **{risk}**")
+    forecast = predict_risk(lstm_model)
 
-if risk == "High Risk":
-    st.error(" High chance of disease outbreak. Take preventive action!")
-elif risk == "Medium Risk":
-    st.warning(" Moderate risk. Monitor crops closely.")
-else:
-    st.success(" Low risk. Crops are relatively safe.")
+    # Risk Level Logic
+    avg_risk = np.mean(forecast)
+
+    if avg_risk < 0.3:
+        st.success("🟢 Low Risk")
+        risk_label = "Low"
+    elif avg_risk < 0.6:
+        st.warning("🟡 Medium Risk")
+        risk_label = "Medium"
+    else:
+        st.error("🔴 High Risk")
+        risk_label = "High"
+
+    st.metric("📈 Avg Weekly Risk", f"{avg_risk:.2f}")
+
+
+    # ------------------ SUMMARY CARDS ------------------ #
+    st.markdown("### Quick Summary")
+    colA, colB, colC = st.columns(3)
+
+    colA.metric("🌿 Disease", prediction)
+    colB.metric("📊 Confidence", f"{confidence*100:.1f}%")
+    colC.metric("⚠️ Risk Level", risk_label)
+
+    # ------------------ RISK DISPLAY ------------------ #
+    if risk_label == "High":
+        st.markdown("### 🔴 HIGH RISK")
+        st.error("⚠️ Immediate attention required! Disease likely to spread quickly.")
+    elif risk_label == "Medium":
+        st.markdown("### 🟡 MEDIUM RISK")
+        st.warning("Monitor crops closely over the next few days.")
+    else:
+        st.markdown("### 🟢 LOW RISK")
+        st.success("Crops are safe. Maintain current practices.")
+
+    st.write(f"Future Risk Level: **{risk_label} Risk**")
+
+    # ------------------ CHART CARD ------------------ #
+    st.markdown('<div class="card">', unsafe_allow_html=True)
+
+    days = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]
+
+    forecast_data = pd.DataFrame({
+        "Day": days,
+        "Risk": np.clip(forecast, 0, 1)
+})
+    st.area_chart(forecast_data.set_index("Day"))
+
+    st.markdown('</div>', unsafe_allow_html=True)
+
+# ------------------ RECOMMENDATIONS ------------------ #
+st.markdown("---")
+st.subheader("🌱 Recommended Actions")
+
+if uploaded_file:
+    if prediction == "Leaf Blight":
+        st.error("🚨 Immediate Action Required")
+        st.markdown("""
+        ✔️ Apply fungicide early  
+        ✔️ Avoid overhead irrigation  
+        ✔️ Remove infected leaves  
+        """)
+
+    elif prediction == "Rust":
+        st.warning(" Prevent Spread")
+        st.markdown("""
+        ✔️ Use resistant maize varieties  
+        ✔️ Monitor humidity levels  
+        ✔️ Apply fungicides early  
+        """)
+
+    elif prediction == "Leaf Spot":
+        st.info(" Monitor Crop")
+        st.markdown("""
+        ✔️ Improve field sanitation  
+        ✔️ Rotate crops  
+        ✔️ Monitor for spread  
+        """)
+
+    elif prediction == "Healthy":
+        st.success("✅ Keep it up!")
+        st.markdown("""
+        ✔️ Maintain good farming practices  
+        ✔️ Regular monitoring  
+        ✔️ Ensure proper irrigation  
+        """)
+
+# ------------------ FOOTER ------------------ #
+st.markdown("---")
+st.caption(" AI for Agriculture | Built for farmers")
+st.caption("AI predictions support decision-making and should not replace expert agricultural advice.")
